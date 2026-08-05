@@ -71,23 +71,31 @@ function formatPrice(n) {
 }
 
 // --- Fetch the live feed via the same upstream endpoint the /yachts route uses ---
+// The API caps each response at 25 results (via `numResults` in the payload),
+// so we page through with `offset` until every boat has been fetched. Without
+// this, boats outside the first page never get re-synced (price, status, etc.
+// stay frozen at whatever they were when first created).
 async function fetchFeed() {
   const baseURL = "https://api.boats.com/inventory/search";
-  const params = new URLSearchParams();
-  params.set("key", process.env.BOATWIZARD_API_KEY);
-  params.set("status", "sale pending,active,sold");
-  const res = await fetch(`${baseURL}?${params.toString()}`, {
-    headers: { Accept: "application/vnd.dmm-v1+json" },
-  });
-  if (!res.ok) {
-    throw new Error(`BoatWizard feed fetch failed: ${res.status} ${await res.text()}`);
-  }
-  const data = await res.json();
-  const results = data.results || [];
-  if (data.numResults && data.numResults > results.length) {
-    warn(
-      `Feed reports numResults=${data.numResults} but only ${results.length} returned — pagination may be needed. Review upstream API docs if this persists.`
-    );
+  const results = [];
+  let offset = 0;
+  while (true) {
+    const params = new URLSearchParams();
+    params.set("key", process.env.BOATWIZARD_API_KEY);
+    params.set("status", "sale pending,active,sold");
+    params.set("offset", String(offset));
+    const res = await fetch(`${baseURL}?${params.toString()}`, {
+      headers: { Accept: "application/vnd.dmm-v1+json" },
+    });
+    if (!res.ok) {
+      throw new Error(`BoatWizard feed fetch failed: ${res.status} ${await res.text()}`);
+    }
+    const data = await res.json();
+    const page = data.results || [];
+    results.push(...page);
+    if (!page.length || results.length >= (data.numResults || 0)) break;
+    offset += page.length;
+    await wait(150); // be polite between pagination calls
   }
   return results;
 }

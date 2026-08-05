@@ -4,7 +4,8 @@
   "main": "server.js",
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "sync": "node run-sync.js"
   },
   "dependencies": {
     "express": "^4.18.2",

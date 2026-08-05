@@ -1,7 +1,6 @@
 // server.js
 import express from "express";
 import fetch from "node-fetch";
-import { runSync } from "./sync.js";
 
 const app = express();
 
@@ -43,49 +42,11 @@ app.get("/yachts", async (req, res) => {
   }
 });
 
-// --- Automated BoatWizard -> Webflow CMS sync ---
-
-let syncInProgress = false;
-
-async function triggerSync(source) {
-  if (syncInProgress) {
-    console.log(`[sync] Skipped (${source}) — a sync is already running`);
-    return { skipped: true };
-  }
-  syncInProgress = true;
-  try {
-    return await runSync();
-  } finally {
-    syncInProgress = false;
-  }
-}
-
-// Manual trigger for testing / immediate re-sync after a listing change.
-// Protect it with a shared secret so it isn't a public "hammer this endpoint" route.
-app.post("/sync-now", express.json(), async (req, res) => {
-  const secret = req.headers["x-sync-secret"];
-  if (!process.env.SYNC_TRIGGER_SECRET || secret !== process.env.SYNC_TRIGGER_SECRET) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-  try {
-    const result = await triggerSync("manual");
-    res.json({ ok: true, result });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
-});
+// Note: the BoatWizard -> Webflow CMS sync runs separately, on a schedule,
+// via the GitHub Actions workflow in .github/workflows/sync.yml — not in
+// this process. See sync.js and SYNC_SETUP.md.
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Proxy running on port ${PORT}`);
-
-  const intervalMinutes = Number(process.env.SYNC_INTERVAL_MINUTES) || 20;
-  console.log(`Scheduling BoatWizard -> Webflow sync every ${intervalMinutes} minutes`);
-
-  // Run once shortly after boot, then on the interval.
-  setTimeout(() => triggerSync("startup").catch((e) => console.error("[sync] startup run failed:", e)), 15000);
-  setInterval(
-    () => triggerSync("scheduled").catch((e) => console.error("[sync] scheduled run failed:", e)),
-    intervalMinutes * 60 * 1000
-  );
 });

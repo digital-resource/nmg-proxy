@@ -2,7 +2,8 @@
 // Pulls the live BoatWizard/BoatsGroup feed and reconciles it against the
 // Webflow "Featured Listings" CMS collection, matched by BoatWizard DocumentID.
 //
-// Required env vars (set these on Render, see .env.example):
+// Required env vars (set as GitHub Actions repo secrets, see .env.example
+// and SYNC_SETUP.md):
 //   BOATWIZARD_API_KEY
 //   WEBFLOW_API_TOKEN
 //   WEBFLOW_SITE_ID                (default below, override if the site is recreated)

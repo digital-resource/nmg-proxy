@@ -21,6 +21,7 @@ import {
   createCollectionItem,
   updateCollectionItem,
   publishCollectionItems,
+  unpublishLiveItem,
   wait,
 } from "./webflowClient.js";
 
@@ -78,6 +79,7 @@ function formatPrice(n) {
 async function fetchFeed() {
   const baseURL = "https://api.boats.com/inventory/search";
   const results = [];
+  let expected = 0;
   let offset = 0;
   while (true) {
     const params = new URLSearchParams();
@@ -93,9 +95,15 @@ async function fetchFeed() {
     const data = await res.json();
     const page = data.results || [];
     results.push(...page);
-    if (!page.length || results.length >= (data.numResults || 0)) break;
+    expected = data.numResults || 0;
+    if (!page.length || results.length >= expected) break;
     offset += page.length;
     await wait(150); // be polite between pagination calls
+  }
+  // Never act on an empty or partial feed: missing boats get archived below.
+  const unique = new Set(results.map((b) => String(b.DocumentID))).size;
+  if (!unique || unique < expected) {
+    throw new Error(`Incomplete BoatWizard feed: got ${unique} of ${expected} boats`);
   }
   return results;
 }
@@ -237,14 +245,35 @@ export async function runSync() {
       if (docId) byDocId.set(String(docId), item);
     }
 
+    // Live items with no DocumentID (created by hand or by another tool), by slug.
+    // The sync adopts a matching one instead of creating a duplicate.
+    const unlinked = new Map(
+      existingItems
+        .filter((i) => !i.isArchived && !i.fieldData?.["boatwizard-documentid"])
+        .map((i) => [i.fieldData?.slug, i])
+    );
+
     const feedDocIds = new Set(feed.map((b) => String(b.DocumentID)));
     const toPublish = [];
 
     for (const boat of feed) {
       const docId = String(boat.DocumentID);
       try {
+        let existing = byDocId.get(docId);
+        if (!existing && boat.SalesStatus !== "Sold") {
+          const make = boat.MakeStringExact || boat.MakeString || "";
+          const model = boat.ModelExact || boat.Model || "";
+          const key = slugify(`${boat.ModelYear || ""} ${make} ${model}`);
+          existing = unlinked.get(key);
+          if (existing) {
+            unlinked.delete(key);
+            existingSlugs.set(key, boat.DocumentID);
+            log(`Linking existing item "${key}" to DocumentID ${docId}`);
+          }
+        }
         const fieldData = await mapBoatToFieldData(boat, makeCache, classCache, existingSlugs);
-        const existing = byDocId.get(docId);
+        // Keep the URL of an existing page stable; the site links to it.
+        if (existing) delete fieldData.slug;
         const isSold = HIDE_SOLD && boat.SalesStatus === "Sold";
 
         if (existing) {
@@ -255,6 +284,8 @@ export async function runSync() {
           summary.updated++;
           if (!isSold) toPublish.push(existing.id);
           else {
+            // Archiving only changes the staged item; this takes the live page down now.
+            if (existing.lastPublished) await unpublishLiveItem(FEATURED_COLLECTION_ID, existing.id);
             summary.archived++;
             log(`Archived (sold): ${fieldData.name} [${docId}]`);
           }
@@ -285,6 +316,7 @@ export async function runSync() {
             {},
             { isDraft: true, isArchived: true }
           );
+          if (item.lastPublished) await unpublishLiveItem(FEATURED_COLLECTION_ID, item.id);
           summary.archived++;
           log(`Archived (removed from feed): ${item.fieldData?.name} [${docId}]`);
         } catch (e) {

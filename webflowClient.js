@@ -99,4 +99,13 @@ export async function publishCollectionItems(collectionId, itemIds) {
   return results;
 }
 
+// Removes an item from the live site (the CMS item itself is kept).
+export async function unpublishLiveItem(collectionId, itemId) {
+  try {
+    await webflowFetch(`/collections/${collectionId}/items/${itemId}/live`, { method: "DELETE" });
+  } catch (e) {
+    if (!/ failed: 404 /.test(e.message)) throw e; // 404 = already not live
+  }
+}
+
 export { wait };
